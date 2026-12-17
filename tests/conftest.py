@@ -36,6 +36,10 @@ os.environ.setdefault("RERANK_ENABLED", "false")
 # default. Tests for the LLM term generator set SEARCH_TERMS_PROVIDER=llm
 # themselves.
 os.environ["SEARCH_TERMS_PROVIDER"] = "nlp"
+# Forced off so existing search_and_embed tests keep exercising the external
+# search path without a real OpenSearch/Ollama behind the local-first check.
+# Local-first tests turn it on themselves.
+os.environ["LOCAL_FIRST_ENABLED"] = "false"
 
 from datetime import datetime, timedelta, timezone
 

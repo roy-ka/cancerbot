@@ -19,6 +19,7 @@ from src.classes.ollama_connector import OllamaConnector
 
 logger = logging.getLogger(__name__)
 from src.retrieval.db_connector import dbConnector
+from src.retrieval import local_first_enabled, retrieve_if_sufficient
 from src.xml_to_source import pubmed_article_xml_to_source
 from src.utils.timing import timed_stage
 
@@ -1207,6 +1208,148 @@ async def _timed(coro, stage: str, **extra):
         return await coro
 
 
+async def search_external_sources(terms: list[str], entity_groups: list[dict]) -> dict[str, list[dict]]:
+    """Query PubMed, CrossRef, Wikipedia and ClinicalTrials.gov concurrently.
+    Shared by search_and_embed and the background refresh job
+    (src/jobs/external_sources.py), so both run exactly the same search."""
+    async with httpx.AsyncClient(timeout=httpx.Timeout(8.0)) as client:
+        # Each leg is individually timed (via _timed) rather than just timing
+        # the gather as a whole — that would only ever report the slowest
+        # source's duration, hiding the other three entirely.
+        pubmed, crossref, wikipedia, clinicaltrials = await asyncio.gather(
+            _timed(_search_pubmed_sources(client, terms, max_results=10, entity_groups=entity_groups), 'search_pubmed'),
+            _timed(_search_crossref_sources(client, terms, max_results=10, entity_groups=entity_groups), 'search_crossref'),
+            _timed(_search_wikipedia_sources(terms, max_results=3, entity_groups=entity_groups), 'search_wikipedia'),
+            _timed(_search_clinicaltrials_sources(client, terms, max_results=3, entity_groups=entity_groups), 'search_clinicaltrials'),
+        )
+    return {"pubmed": pubmed, "crossref": crossref, "wikipedia": wikipedia, "clinicaltrials": clinicaltrials}
+
+
+def record_external_search_results(db, external_data: dict) -> None:
+    """Write one external_search_results row per API from a search's
+    external_search_data. Used by the request path and the background
+    refresh job; failures are logged and rolled back, never raised."""
+    if not external_data:
+        return
+    try:
+        from src.db.models import ExternalSearchResult
+        original_query = external_data.get('original_query', '') or ''
+        extracted_terms = external_data.get('extracted_terms', [])
+
+        for source_type in ['pubmed', 'crossref', 'wikipedia', 'clinicaltrials']:
+            results = external_data.get(f'{source_type}_sources', [])
+
+            top_title = None
+            top_url = None
+            if results:
+                first = results[0]
+                top_title = first.get("title") or first.get("pmid") or first.get("doi")
+                top_url = first.get("url")
+
+            db.add(ExternalSearchResult(
+                conversation_id=external_data.get('conversation_id'),
+                message_id=external_data.get('message_id'),
+                search_query=original_query[:500],
+                source=source_type,
+                extracted_terms=",".join(extracted_terms) if extracted_terms else None,
+                result_count=len(results),
+                indexed_count=len(results),
+                skipped_count=0,
+                top_result_title=str(top_title)[:500] if top_title else None,
+                top_result_url=str(top_url)[:500] if top_url else None,
+            ))
+        db.commit()
+    except Exception:
+        logger.exception("[search] failed to record external search results")
+        db.rollback()
+
+
+def retrieval_inputs(
+    entity_groups: list[dict],
+    terms: list[str],
+    rewritten_query: str,
+    url_context_items: list[dict] | None = None,
+    raw_text: str | None = None,
+) -> tuple[str, str, list[str]]:
+    """(lexical query, dense query, disease areas) for run_retrieval — the
+    same derivation for the local-first check and the post-search retrieval.
+
+    The lexical query prefers one representative term per entity over the
+    raw message (noise words like "tell" skew BM25) and over the fully
+    synonym-expanded list (a heavily-synonymed entity would bury a source
+    that's about both entities). The dense query is the natural (history-
+    resolved) question, since the embedding model is trained on sentences;
+    rank fusion keeps the two halves independent. A message that was just a
+    URL searches on the fetched page's title for both."""
+    retrieval_terms = _representative_terms(entity_groups, terms)
+    retrieval_query = ' '.join(retrieval_terms) if retrieval_terms else rewritten_query
+    if url_context_items:
+        first_title = (url_context_items[0].get('title') or '').strip()
+        if first_title and first_title != raw_text:
+            retrieval_query = first_title
+    dense_query = retrieval_query if url_context_items else (rewritten_query or retrieval_query)
+    # Disease areas of the query's own entities (e.g. "brain cancer" for GBM)
+    # let retrieval boost sources tagged with the same area.
+    disease_areas = sorted({
+        (g.get('category') or '').strip().lower()
+        for g in entity_groups
+        if (g.get('category') or '').strip()
+    })
+    return retrieval_query, dense_query, disease_areas
+
+
+def refresh_job_id(terms: list[str]) -> str:
+    """Deterministic arq job id for a set of search terms. arq refuses a
+    second job with an id that is still queued, running or holding a result
+    (kept an hour by default), so repeat questions on one topic trigger at
+    most one background search per hour instead of one each."""
+    key = "\n".join(sorted({t.strip().lower() for t in terms if t.strip()}))
+    return "refresh-sources-" + hashlib.sha1(key.encode()).hexdigest()[:16]
+
+
+async def _try_local_first(
+    *,
+    terms: list[str],
+    entity_groups: list[dict],
+    search_text: str | None,
+    emit: StageEmitter,
+    conversation,
+    original_query: str,
+) -> dict | None:
+    """Search the saved corpus; when it already answers the question (see
+    src/retrieval/__init__.py:sufficiency), return the retrieval result to
+    answer from and enqueue the skipped external search as a background job.
+    Returns None — "do the full external search now" — on a miss or on any
+    error, so a failure here never costs more than the normal path."""
+    await emit("checking_saved_sources", {})
+    retrieval_query, dense_query, disease_areas = retrieval_inputs(entity_groups, terms, search_text or '')
+    try:
+        async with timed_stage('local_first_check'):
+            context = await asyncio.to_thread(
+                retrieve_if_sufficient, retrieval_query, disease_areas, dense_query, entity_groups,
+            )
+    except Exception:
+        logger.exception("[local-first] check failed; searching the external APIs instead")
+        return None
+    if context is None:
+        return None
+
+    await emit("using_saved_sources", {"sources": len(context.get("sources_ids", []))})
+    messages = list(getattr(conversation, "messages", []) or [])
+    last_msg = messages[-1] if messages else None
+    from src.queue import enqueue
+    await enqueue(
+        "refresh_external_sources_job",
+        terms=terms,
+        entity_groups=entity_groups,
+        conversation_id=str(getattr(conversation, 'id', '') or '') or None,
+        message_id=str(getattr(last_msg, 'id', '') or '') or None,
+        original_query=original_query,
+        _job_id=refresh_job_id(terms),
+    )
+    return context
+
+
 async def search_and_embed(
     conversation,
     emit: StageEmitter = _emit_noop,
@@ -1338,26 +1481,52 @@ async def search_and_embed(
             "skipped": 0,
         }
 
+    # Local-first: when the saved corpus already answers the question, skip
+    # the four external APIs and the embed/index step for this request, and
+    # hand the search to a background job instead so the corpus still grows
+    # (see _try_local_first). URLs always take the full path — their pages
+    # are fetched and indexed above regardless.
+    if terms and not url_sources and local_first_enabled():
+        local_context = await _try_local_first(
+            terms=terms,
+            entity_groups=entity_groups,
+            search_text=search_text,
+            emit=emit,
+            conversation=conversation,
+            original_query=message_texts[-1] if message_texts else "",
+        )
+        if local_context is not None:
+            return {
+                "terms": terms,
+                "latest_terms": latest_terms,
+                "entity_groups": entity_groups,
+                "rewritten_query": search_text,
+                "url_found": 0,
+                "url_context_items": [],
+                "pubmed_found": 0,
+                "crossref_found": 0,
+                "wikipedia_found": 0,
+                "clinicaltrials_found": 0,
+                "indexed": 0,
+                "skipped": 0,
+                "local_context": local_context,
+            }
+
     # Search for sources using the terms (skip external search if only URLs were provided)
     pubmed_sources: list[dict] = []
     crossref_sources: list[dict] = []
     wikipedia_sources: list[dict] = []
     clinicaltrials_sources: list[dict] = []
     if terms:
-        async with httpx.AsyncClient(timeout=httpx.Timeout(8.0)) as client:
-            # PubMed/CrossRef/Wikipedia/ClinicalTrials run concurrently below, so
-            # a single event reflects the actual state better than four that flip
-            # past in a few ms. Per-source counts still arrive in found_sources.
-            await emit("searching_the_internet", {"sources": ["pubmed", "crossref", "wikipedia", "clinicaltrials"]})
-            # Each leg is individually timed (via _timed) rather than just
-            # timing the gather as a whole — that would only ever report the
-            # slowest source's duration, hiding the other three entirely.
-            pubmed_sources, crossref_sources, wikipedia_sources, clinicaltrials_sources = await asyncio.gather(
-                _timed(_search_pubmed_sources(client, terms, max_results=10, entity_groups=entity_groups), 'search_pubmed'),
-                _timed(_search_crossref_sources(client, terms, max_results=10, entity_groups=entity_groups), 'search_crossref'),
-                _timed(_search_wikipedia_sources(terms, max_results=3, entity_groups=entity_groups), 'search_wikipedia'),
-                _timed(_search_clinicaltrials_sources(client, terms, max_results=3, entity_groups=entity_groups), 'search_clinicaltrials'),
-            )
+        # PubMed/CrossRef/Wikipedia/ClinicalTrials run concurrently, so a
+        # single event reflects the actual state better than four that flip
+        # past in a few ms. Per-source counts still arrive in found_sources.
+        await emit("searching_the_internet", {"sources": ["pubmed", "crossref", "wikipedia", "clinicaltrials"]})
+        found = await search_external_sources(terms, entity_groups)
+        pubmed_sources = found["pubmed"]
+        crossref_sources = found["crossref"]
+        wikipedia_sources = found["wikipedia"]
+        clinicaltrials_sources = found["clinicaltrials"]
 
     await emit(
         "found_sources",

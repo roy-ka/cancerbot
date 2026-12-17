@@ -82,6 +82,9 @@ def _score_to_cosine(score: float) -> float:
 SOURCE_FIELDS = [
   "id",
   "source_id",
+  # title: the local-first coverage check looks for each question concept
+  # in the title as well as the chunk text (src/retrieval/__init__.py).
+  "title",
   "content_for_embedding",
   "evidence_level",
   "pub_year",

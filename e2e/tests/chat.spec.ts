@@ -48,6 +48,39 @@ test.describe('Chat', () => {
     }).toPass({ timeout: 15_000 })
   })
 
+  test('checks saved sources first and runs exactly one search path', async ({ page }) => {
+    // Stage events arrive over the chat WebSocket; collect them as they come.
+    const stages: string[] = []
+    page.on('websocket', (ws) => {
+      ws.on('framereceived', ({ payload }) => {
+        try {
+          const msg = JSON.parse(String(payload))
+          if (msg?.type === 'stage' && typeof msg.stage === 'string') stages.push(msg.stage)
+        } catch {
+          // not a JSON frame — ignore
+        }
+      })
+    })
+
+    await page.fill('textarea[name="input"]', 'Does temozolomide improve survival in glioblastoma?')
+    await page.keyboard.press('Enter')
+
+    const assistantBubble = page.locator('.message-bubble-assistant').last()
+    await expect(async () => {
+      const text = await assistantBubble.textContent()
+      expect(text?.trim().length).toBeGreaterThan(50)
+    }).toPass({ timeout: 90_000 })
+    await expect.poll(() => stages.includes('done'), { timeout: 15_000 }).toBe(true)
+
+    // The saved corpus is always checked first (LOCAL_FIRST_ENABLED defaults
+    // to true). Whether it was enough depends on what's indexed already, so
+    // assert only that exactly one path ran: saved sources, or the APIs.
+    expect(stages).toContain('checking_saved_sources')
+    const usedSaved = stages.includes('using_saved_sources')
+    const searchedApis = stages.includes('searching_the_internet')
+    expect(usedSaved !== searchedApis).toBe(true)
+  })
+
   test('can send multiple messages in sequence', async ({ page }) => {
     await page.fill('textarea[name="input"]', 'What is chemotherapy?')
     await page.keyboard.press('Enter')

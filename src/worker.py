@@ -37,6 +37,7 @@ from arq.cron import cron
 
 from src.jobs.account_deletion import delete_scheduled_user_job, reschedule_pending_deletions
 from src.jobs.auth_cleanup import auth_cleanup_sweep
+from src.jobs.external_sources import refresh_external_sources_job
 from src.jobs.email_jobs import (
     send_login_code_email_job,
     send_delete_account_request_email_job,
@@ -82,6 +83,7 @@ class WorkerSettings:
         send_email_changed_notice_email_job,
         classify_url_job,
         delete_scheduled_user_job,
+        refresh_external_sources_job,
     ]
     cron_jobs = [
         # Every 6 hours — matches the old sweep's 6*3600s interval.

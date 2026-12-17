@@ -35,10 +35,16 @@ from src.db.repositories.messeges import (
 )
 from src.db.repositories.message_feedback import set_feedback, get_feedback_for_messages
 from uuid import UUID
-from src.retrieval import run_retrieval
+from src.retrieval import local_first_enabled, run_retrieval
 from src.retrieval.db_connector import dbConnector
 from src.classes.ollama_connector import OllamaConnector, NO_DATA_RESPONSE
-from src.routers.conversation_helper import _emit_noop, search_and_embed, fetch_url_contents, _representative_terms
+from src.routers.conversation_helper import (
+    _emit_noop,
+    search_and_embed,
+    fetch_url_contents,
+    record_external_search_results,
+    retrieval_inputs,
+)
 from src.utils.timing import timed_stage
 
 ROLLS = Literal['user', 'assistant']
@@ -228,7 +234,7 @@ async def _answer_via_retrieval(
     # message ("[pmid:123]") falls back to the full text.
     search_question = (_strip_source_refs(question) or question) if referenced_ids else question
     search_override = search_question if search_question != req.content else None
-    await emit('fallback_triggered', {'reason': 'always_search_external'})
+    await emit('fallback_triggered', {'reason': 'local_first' if local_first_enabled() else 'always_search_external'})
     async with timed_stage('search_and_embed', conversation_id=str(conversation_id)):
         search_meta = await search_and_embed(conversation, emit=emit, latest_text_override=search_override)
 
@@ -255,93 +261,40 @@ async def _answer_via_retrieval(
             db.rollback()
 
     # Record external search results using the current db session
-    external_data = search_meta.get('external_search_data', {})
-    if external_data:
-        try:
-            from src.db.models import ExternalSearchResult
-            original_query = external_data.get('original_query', '')
-            conv_id = external_data.get('conversation_id')
-            msg_id = external_data.get('message_id')
-            extracted_terms = external_data.get('extracted_terms', [])
-
-            for source_type in ['pubmed', 'crossref', 'wikipedia', 'clinicaltrials']:
-                results = external_data.get(f'{source_type}_sources', [])
-
-                top_title = None
-                top_url = None
-                if results:
-                    first = results[0]
-                    top_title = first.get("title") or first.get("pmid") or first.get("doi")
-                    top_url = first.get("url")
-
-                record = ExternalSearchResult(
-                    conversation_id=conv_id,
-                    message_id=msg_id,
-                    search_query=original_query[:500],
-                    source=source_type,
-                    extracted_terms=",".join(extracted_terms) if extracted_terms else None,
-                    result_count=len(results),
-                    indexed_count=len(results),
-                    skipped_count=0,
-                    top_result_title=str(top_title)[:500] if top_title else None,
-                    top_result_url=str(top_url)[:500] if top_url else None,
-                )
-                db.add(record)
-            db.commit()
-        except Exception:
-            logging.exception("[conversation] Failed to record external search results")
-            db.rollback()
+    record_external_search_results(db, search_meta.get('external_search_data', {}))
 
     await emit('retrieving_context', {})
 
-    # If URLs were detected in the message content, use the fetched page title as the
-    # retrieval query so KNN/BM25 can find semantically related sources instead of
-    # searching with a meaningless URL string.
+    # If URLs were detected in the message content, the fetched page title
+    # becomes the retrieval query (see retrieval_inputs) so KNN/BM25 can find
+    # related sources instead of searching with a meaningless URL string.
     url_context_items: list[dict] = search_meta.get('url_context_items', [])
-    # Prefer extracted terms as retrieval query so BM25/KNN search on the
-    # medical concepts rather than the raw message (which may contain noise
-    # words like "tell" that skew BM25 toward unrelated indexed documents).
-    # When distinct entities are known (e.g. a drug and a disease), use one
-    # representative term per entity rather than the fully synonym-expanded
-    # list — otherwise a heavily-synonymed entity (5 GBM synonyms) dominates
-    # the BM25/KNN match and buries a newly-indexed source that's actually
-    # about both entities under long-established single-entity literature.
-    extracted_query_terms = search_meta.get('terms', [])
-    entity_groups = search_meta.get('entity_groups', [])
     # For a follow-up whose own text names nothing ("what can block these
     # pathways?"), search_and_embed already resolved it against recent
     # history before extraction ran — rewritten_query is that resolved text,
     # same as req.content when there was nothing to resolve. Falling back to
     # this instead of req.content keeps the KNN query (and the terms/BM25
-    # fallback below) from reverting to the unresolved pronoun-laden message.
+    # fallback) from reverting to the unresolved pronoun-laden message.
     rewritten_query = (search_meta.get('rewritten_query') or '').strip() or search_question
-    retrieval_terms = _representative_terms(entity_groups, extracted_query_terms)
-    retrieval_query = ' '.join(retrieval_terms) if retrieval_terms else rewritten_query
-    if url_context_items:
-        first_title = (url_context_items[0].get('title') or '').strip()
-        if first_title and first_title != req.content:
-            retrieval_query = first_title
+    retrieval_query, dense_query, query_disease_areas = retrieval_inputs(
+        search_meta.get('entity_groups', []),
+        search_meta.get('terms', []),
+        rewritten_query,
+        url_context_items,
+        raw_text=req.content,
+    )
 
-    # The dense (KNN) half searches on the natural question instead of the
-    # joined terms: the terms exist to fix BM25/keyword-API behaviour, while
-    # the embedding model is trained on sentences. Rank fusion keeps the two
-    # halves independent, so they can describe the query differently. The
-    # exception is a message that was just a URL — there the fetched page
-    # title is the only meaningful thing to embed.
-    dense_query = retrieval_query if url_context_items else (rewritten_query or retrieval_query)
-
-    # Disease areas of the query's own entities (e.g. "brain cancer" for GBM)
-    # let retrieval boost sources tagged with the same area.
-    query_disease_areas = sorted({
-        (g.get('category') or '').strip().lower()
-        for g in entity_groups
-        if (g.get('category') or '').strip()
-    })
-
-    async with timed_stage('retrieve_context', conversation_id=str(conversation_id)):
-        context = await asyncio.to_thread(
-            run_retrieval, retrieval_query, query_disease_areas, dense_query
-        )
+    # Local-first: search_and_embed already searched the saved corpus and
+    # found it sufficient, so the external APIs were skipped and there is
+    # nothing new to retrieve — answer from those sources.
+    local_context = search_meta.get('local_context')
+    if local_context is not None:
+        context = local_context
+    else:
+        async with timed_stage('retrieve_context', conversation_id=str(conversation_id)):
+            context = await asyncio.to_thread(
+                run_retrieval, retrieval_query, query_disease_areas, dense_query
+            )
     logging.info(f"[conversation] retrieved sources={len(context.get('sources_ids', []))} url_ctx={len(url_context_items)}")
 
     # Prepend URL context items (fetched from message content) directly to generation context

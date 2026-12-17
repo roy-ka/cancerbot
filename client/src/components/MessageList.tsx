@@ -20,6 +20,8 @@ const getStageMessage = (stage: string): string => {
     analyzing_recent_messages: 'Analyzing recent messages...',
     extracting_search_terms: 'Extracting search terms...',
     terms_ready: 'Search terms ready...',
+    checking_saved_sources: 'Checking saved sources...',
+    using_saved_sources: 'Found enough saved sources...',
     searching_the_internet: 'Searching the internet...',
     found_sources: 'Found sources...',
     embedding_and_indexing_sources: 'Indexing sources...',
