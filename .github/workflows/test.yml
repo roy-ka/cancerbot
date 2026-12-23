@@ -105,9 +105,11 @@ jobs:
           enable-cache: true
           cache-dependency-glob: nlp_service/uv.lock
 
-      - name: Install extraction dependencies
+      # The service group (CPU-only torch, sentence-transformers) is what lets
+      # test_reranker.py run; without it that file is skipped.
+      - name: Install extraction and reranker dependencies
         working-directory: nlp_service
-        run: uv sync --locked
+        run: uv sync --locked --group service
 
       - name: Run tests
         working-directory: nlp_service

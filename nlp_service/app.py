@@ -62,10 +62,10 @@ app = FastAPI(title="Cancerbot NLP Service", lifespan=lifespan)
 # unrelated to extraction/spelling).
 from extraction import extract_entities, correct_spelling_text
 
-logger.info("[startup] Loading cross-encoder 'cross-encoder/ms-marco-MiniLM-L-6-v2'...")
-from sentence_transformers import CrossEncoder
+from reranker import RERANKER_MODEL, load_reranker
 
-reranker = CrossEncoder("cross-encoder/ms-marco-MiniLM-L-6-v2")
+logger.info("[startup] Loading cross-encoder '%s'...", RERANKER_MODEL)
+reranker = load_reranker()
 logger.info("[startup] Cross-encoder ready")
 
 

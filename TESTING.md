@@ -41,7 +41,10 @@ The extraction logic is tested against the real `en_core_sci_sm` model, so it ru
 ```bash
 cd nlp_service
 uv sync --locked      # its own project and lock: nlp_service/pyproject.toml, uv.lock
-uv run pytest
+uv run pytest         # extraction and spelling; the reranker tests are skipped
+
+# test_reranker.py needs torch + sentence-transformers (downloads the model once)
+uv run --group service pytest
 ```
 
 ## Frontend

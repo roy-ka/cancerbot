@@ -31,7 +31,9 @@ service = [
     "requests",
     "conllu",
     "axiom-py",
-    "sentence-transformers>=3.0.0,<4.0.0",
+    # 5.6.0 is the first release that doesn't run custom code from a local
+    # model despite trust_remote_code=False (GHSA-jhr6-gm9c-rqjv).
+    "sentence-transformers>=5.6.0,<6.0.0",
     # Listed directly so the CPU-only index below applies to it.
     "torch",
 ]

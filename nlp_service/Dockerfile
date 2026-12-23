@@ -22,11 +22,14 @@ RUN --mount=from=ghcr.io/astral-sh/uv:0.9.27,source=/uv,target=/bin/uv \
     uv sync --locked --no-default-groups --group service --no-cache
 ENV PATH="/opt/venv/bin:$PATH"
 
-# Bake the reranker model into the image at build time — matches
-# en_core_sci_sm's build-time install above, so app.py's eager load at
-# startup never hits the network (would otherwise race the 60s healthcheck
-# start_period, or fail outright with no egress).
-RUN python -c "from sentence_transformers import CrossEncoder; CrossEncoder('cross-encoder/ms-marco-MiniLM-L-6-v2')"
+# Bake the reranker model (pinned in reranker.py) into the image at build time,
+# so app.py's eager load at startup never needs the network (it would otherwise
+# race the 60s healthcheck start_period, or fail outright with no egress).
+COPY reranker.py .
+RUN python -c "from reranker import load_reranker; load_reranker()"
+# From here on the model comes only from that cache: the running service never
+# asks Hugging Face for a newer or different copy than the one that was built.
+ENV HF_HUB_OFFLINE=1
 
 COPY app.py extraction.py synonyms.py .
 
