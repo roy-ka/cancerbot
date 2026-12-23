@@ -10,15 +10,17 @@ ENV HF_HOME=/app/.cache/huggingface
 ARG APT_CACHE_DATE=1
 RUN apt-get update && apt-get upgrade -y && rm -rf /var/lib/apt/lists/*
 
-COPY requirements.txt .
-# CPU-only torch first: pip's default index has no GPU on this container to
-# serve, but installs the full CUDA-bundled wheel anyway (~5GB of nvidia-*
-# packages) unless the CPU wheel is already satisfied before
-# sentence-transformers pulls torch in as a transitive dependency below.
-RUN pip install --no-cache-dir torch --index-url https://download.pytorch.org/whl/cpu
-# Install scispacy without its entity-linking deps (nmslib-metabrainz fails to build on ARM)
-RUN pip install --no-cache-dir --no-deps scispacy==0.5.5 \
- && pip install --no-cache-dir -r requirements.txt
+COPY pyproject.toml uv.lock ./
+# Exactly what uv.lock says. pyproject.toml holds the CPU-only torch index and
+# the override that drops scispacy's unused entity-linking dependency
+# (nmslib, which fails to build on ARM). uv is mounted for this step only.
+ENV UV_PROJECT_ENVIRONMENT=/opt/venv \
+    UV_PYTHON_DOWNLOADS=never \
+    UV_COMPILE_BYTECODE=1 \
+    UV_LINK_MODE=copy
+RUN --mount=from=ghcr.io/astral-sh/uv:0.9.27,source=/uv,target=/bin/uv \
+    uv sync --locked --no-default-groups --group service --no-cache
+ENV PATH="/opt/venv/bin:$PATH"
 
 # Bake the reranker model into the image at build time — matches
 # en_core_sci_sm's build-time install above, so app.py's eager load at

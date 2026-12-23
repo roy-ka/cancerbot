@@ -49,7 +49,7 @@ flowchart LR
 
 ## Fastest way to try it
 
-You need Docker, [Ollama](https://ollama.com), Python 3.12 and Node.js 20.19+, plus a model to write the answers: a local Ollama chat model (the default, no cloud account needed), or a free [Groq API key](https://console.groq.com/keys).
+You need Docker, [Ollama](https://ollama.com), [uv](https://docs.astral.sh/uv/) (it installs Python 3.12 for you if needed) and Node.js 20.19+, plus a model to write the answers: a local Ollama chat model (the default, no cloud account needed), or a free [Groq API key](https://console.groq.com/keys).
 
 **1. Clone and configure**
 
@@ -89,9 +89,8 @@ The first run builds the NLP service image, which downloads the scispaCy model a
 **3. Run the backend**
 
 ```bash
-python3.12 -m venv .venv
+uv sync --locked            # creates .venv with exactly the versions in uv.lock
 source .venv/bin/activate
-pip install -r requirements.txt
 alembic upgrade head
 uvicorn src.main:app --reload
 ```

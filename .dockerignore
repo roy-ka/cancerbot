@@ -14,6 +14,8 @@ venv_test/
 .venv/
 .venv-nlp/
 .venv-backup/
+# Any depth: uv creates nlp_service/.venv, and patterns here are root-relative.
+**/.venv/
 env/
 ENV/
 pyvenv.cfg

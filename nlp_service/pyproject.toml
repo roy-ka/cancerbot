@@ -1,0 +1,59 @@
+# Separate project from the repository root: it builds its own image and needs
+# different versions (numpy<2 for spaCy 3.7).
+[project]
+name = "cancerbot-nlp-service"
+version = "0.1.0"
+requires-python = "==3.12.*"
+# What extraction.py needs, and therefore all that its tests install.
+dependencies = [
+    "spacy>=3.7.5,<3.8.0",
+    # preshed is a compiled spaCy dependency that spaCy doesn't cap. 3.0.14 is
+    # binary-incompatible with spaCy 3.7: loading en_core_sci_sm crashes in the
+    # tokenizer with "OverflowError: Python int too large to convert to C
+    # ssize_t". Remove this pin only together with a spaCy upgrade, after
+    # checking that the model still loads.
+    "preshed<3.0.14",
+    "numpy>=1.24.0,<2.0.0",
+    "pyspellchecker>=0.8.2",
+    # weasel (spacy's model-loading dep) imports click directly, but newer
+    # typer releases don't always pull click in transitively.
+    "click>=8.0.0",
+    "scispacy==0.5.5",
+    "en-core-sci-sm",
+]
+
+[dependency-groups]
+# What app.py's FastAPI shell and the reranker add on top (the Docker image).
+service = [
+    "fastapi[standard]",
+    "uvicorn",
+    "python-dotenv",
+    "requests",
+    "conllu",
+    "axiom-py",
+    "sentence-transformers>=3.0.0,<4.0.0",
+    # Listed directly so the CPU-only index below applies to it.
+    "torch",
+]
+test = ["pytest"]
+
+[tool.uv]
+package = false
+default-groups = ["test"]
+# scispacy's nmslib dependency is only used for entity linking, which isn't
+# used here, and it fails to build on ARM. A marker that never matches drops it.
+override-dependencies = [
+    "nmslib ; sys_platform == 'never'",
+    "nmslib-metabrainz ; sys_platform == 'never'",
+]
+
+[tool.uv.sources]
+en-core-sci-sm = { url = "https://s3-us-west-2.amazonaws.com/ai2-s2-scispacy/releases/v0.5.4/en_core_sci_sm-0.5.4.tar.gz" }
+# On Linux, PyPI's torch wheel bundles ~5GB of CUDA libraries this container
+# has no GPU to use.
+torch = [{ index = "pytorch-cpu", marker = "sys_platform == 'linux'" }]
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true

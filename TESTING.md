@@ -12,7 +12,8 @@ CancerBot has four test suites. The first three need no running services.
 ## Backend
 
 ```bash
-pip install -r requirements.txt -r requirements-test.txt
+uv sync --locked                          # app + test dependencies, from uv.lock
+source .venv/bin/activate
 pytest                                   # full suite
 pytest tests/test_auth.py                # one file
 pytest tests/test_auth.py::TestVerifyCode -x  # one class, stop on first failure
@@ -39,10 +40,8 @@ The extraction logic is tested against the real `en_core_sci_sm` model, so it ru
 
 ```bash
 cd nlp_service
-python3.12 -m venv .venv && source .venv/bin/activate
-pip install -r requirements-test.txt
-pip install --no-deps scispacy==0.5.5   # same as the Dockerfile; skips an unused heavy dependency
-pytest
+uv sync --locked      # its own project and lock: nlp_service/pyproject.toml, uv.lock
+uv run pytest
 ```
 
 ## Frontend

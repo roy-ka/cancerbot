@@ -71,11 +71,12 @@ Point the `ssl_certificate` lines in `nginx.conf` at `/etc/letsencrypt/live/your
    aws s3 mb s3://cancerbot-backups-$(aws sts get-caller-identity --query Account --output text)
    ```
 
-4. Install the backup dependencies on the host and schedule the job:
+4. Install [uv](https://docs.astral.sh/uv/) and the backup dependencies on the host, then schedule the job:
 
    ```bash
-   pip3 install -r requirements-backup.txt
-   (crontab -l 2>/dev/null; echo "0 2 * * * $PWD/scripts/daily_backup.sh >> /var/log/cancerbot_backup.log 2>&1") | crontab -
+   curl -LsSf https://astral.sh/uv/install.sh | sh && source "$HOME/.local/bin/env"
+   UV_PROJECT_ENVIRONMENT="$PWD/.venv-backup" uv sync --locked --no-default-groups --group backup
+   (crontab -l 2>/dev/null; echo "0 2 * * * PATH=$PWD/.venv-backup/bin:/usr/bin:/bin $PWD/scripts/daily_backup.sh >> /var/log/cancerbot_backup.log 2>&1") | crontab -
    ```
 
 ## Checking it's up

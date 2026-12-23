@@ -409,22 +409,12 @@ fi
 
 cd "$PROJECT_DIR"
 
-# Build Docker images — use --no-cache only when requirements files changed
+# Build Docker images. The dependency layer is rebuilt automatically when
+# pyproject.toml or uv.lock changes (they are COPY'd before `uv sync`).
 echo ""
 echo "Building Docker images..."
-REQS_HASH_FILE="$PROJECT_DIR/.deploy_reqs_hash"
-REQS_HASH_NOW=$(cat "$PROJECT_DIR/requirements.txt" 2>/dev/null | md5sum | cut -d' ' -f1)
-REQS_HASH_PREV=$(cat "$REQS_HASH_FILE" 2>/dev/null || echo "")
-DOCKER_BUILD_FLAGS=""
-if [ "$REQS_HASH_NOW" != "$REQS_HASH_PREV" ]; then
-  echo "Requirements changed — building with --no-cache"
-  DOCKER_BUILD_FLAGS="--no-cache"
-else
-  echo "Requirements unchanged — using Docker layer cache"
-fi
-if docker compose "${COMPOSE_FILES[@]}" -p cancerbot --profile prod build --pull $DOCKER_BUILD_FLAGS --build-arg APT_CACHE_DATE="$(date +%Y%m%d)"; then
+if docker compose "${COMPOSE_FILES[@]}" -p cancerbot --profile prod build --pull --build-arg APT_CACHE_DATE="$(date +%Y%m%d)"; then
   echo "✓ Docker images built successfully"
-  echo "$REQS_HASH_NOW" > "$REQS_HASH_FILE"
 else
   echo "✗ Docker build failed"
   exit 1

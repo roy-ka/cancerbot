@@ -9,15 +9,15 @@ CancerBot is a Retrieval-Augmented Generation (RAG) chatbot for cancer-related m
 ## Dependencies
 
 Every library or service added to the codebase must be declared in the appropriate file before use:
-- Python packages → `requirements.txt`
+- Python packages → `pyproject.toml`, managed with [uv](https://docs.astral.sh/uv/) (`uv add <pkg>`; `uv add --group test|backup <pkg>`). The NLP service is a separate project (`nlp_service/pyproject.toml`). Always commit the updated `uv.lock` with the change — CI, both Dockerfiles and the server install with `--locked`, which fails on a stale lock
 - Frontend packages → `client/package.json` (via `npm install <pkg>`)
 - Docker services → `docker-compose.yml` (plus `docker-compose.prod.yml` for production-only settings — see "OpenSearch — TLS is production-only")
 
 Never import a package or depend on a service that is not listed in the relevant file.
 
-The reverse also matters: `requirements.txt` deliberately does **not** contain
+The reverse also matters: the root `pyproject.toml` deliberately does **not** contain
 spacy/scispacy/`en_core_sci_sm`/pyspellchecker. All NLP runs in the `nlp-service`
-container (`nlp_service/requirements.txt`); `src/nlp/__init__.py` is only an HTTP
+container (`nlp_service/pyproject.toml`); `src/nlp/__init__.py` is only an HTTP
 client. The backend image is built and run twice (backend + worker), so
 the scispaCy stack and its model cost hundreds of MB per container for nothing.
 For the same reason `src/utils/utils.py` must stay pandas-free — it's imported by
@@ -72,9 +72,13 @@ Do not consider a feature complete until both are written and passing.
 
 ### Backend API
 ```bash
-# Install dependencies
-pip install -r requirements.txt
-pip install -r requirements-test.txt
+# Install dependencies (app + test group, exactly as locked) into .venv
+uv sync --locked
+source .venv/bin/activate
+
+# Change dependencies (updates pyproject.toml and uv.lock — commit both)
+uv add <pkg>                       # or edit pyproject.toml, then: uv lock
+uv lock --upgrade-package <pkg>    # move one locked version
 
 # Run dev server (port 8000)
 uvicorn src.main:app --reload

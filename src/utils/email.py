@@ -90,7 +90,7 @@ def _send_sendgrid(
         from sendgrid import SendGridAPIClient
         from sendgrid.helpers.mail import Mail, TrackingSettings, SubscriptionTracking
     except ImportError:
-        logger.error("SendGrid SDK not installed. Run: pip install sendgrid")
+        logger.error("SendGrid SDK not installed. Run: uv sync")
         return
 
     api_key = os.getenv("SENDGRID_API_KEY")

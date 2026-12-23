@@ -562,12 +562,17 @@ sudo ss -tlnp | grep 11434   <span class="c"># should now read 0.0.0.0:11434, no
       <div class="phase-head"><span class="phase-num">09</span><h2>Schedule the daily backup</h2></div>
       <p class="phase-why"><code class="inline">scripts/daily_backup.sh</code> dumps PostgreSQL and exports the OpenSearch indices into <code class="inline">backups/</code> (keeping 7 days, optionally uploading to S3 or Google Drive). Unlike the app, it runs on the host, outside Docker — so it needs its own Python environment, <code class="inline">pg_dump</code>, and host-side addresses for the two databases. Nothing schedules it until you add the cron line below.</p>
 
-      <h3 class="step">Install a Python environment and pg_dump</h3>
-      <p>Ubuntu refuses a system-wide <code class="inline">pip install</code> (<code class="inline">externally-managed-environment</code>), so use a virtual environment. It needs <code class="inline">requirements.txt</code> too, because the OpenSearch export imports the app's own OpenSearch code. A newer <code class="inline">pg_dump</code> than the PostgreSQL 16 server is fine.</p>
-      <pre>apt-get install -y python3-venv python3-full postgresql-client</pre>
-      <pre>python3 -m venv /root/cancerbot/.venv-backup</pre>
-      <pre>/root/cancerbot/.venv-backup/bin/pip install -r requirements.txt -r requirements-backup.txt</pre>
-      <p><code class="inline">.venv-backup/</code> is git-ignored, and <code class="inline">deploy.sh</code>'s <code class="inline">git reset --hard</code> leaves it alone. Rerun the <code class="inline">pip install</code> after a deploy that changes either requirements file.</p>
+      <h3 class="step">Install uv and pg_dump</h3>
+      <p>The backup environment is built by <a href="https://docs.astral.sh/uv/">uv</a> from <code class="inline">uv.lock</code>, so the host gets exactly the versions the app is tested with. uv also downloads Python 3.12 itself, whatever Ubuntu ships. It needs the app's dependencies too, because the OpenSearch export imports the app's own OpenSearch code. A newer <code class="inline">pg_dump</code> than the PostgreSQL 16 server is fine.</p>
+      <pre>apt-get install -y postgresql-client</pre>
+      <pre>curl -LsSf https://astral.sh/uv/install.sh | sh</pre>
+      <pre>source $HOME/.local/bin/env</pre>
+
+      <h3 class="step">Create the backup environment</h3>
+      <p>Run from the repo folder. If <code class="inline">.venv-backup</code> already exists from an earlier pip setup, uv replaces it.</p>
+      <pre>cd /root/cancerbot</pre>
+      <pre>UV_PROJECT_ENVIRONMENT=/root/cancerbot/.venv-backup uv sync --locked --no-default-groups --group backup</pre>
+      <p><code class="inline">.venv-backup/</code> is git-ignored, and <code class="inline">deploy.sh</code>'s <code class="inline">git reset --hard</code> leaves it alone. Rerun the <code class="inline">uv sync</code> line after a deploy that changes <code class="inline">uv.lock</code>. Normal deploys run inside Docker and don't use the host's uv.</p>
 
       <h3 class="step">Add the host-side addresses to .env</h3>
       <p>The compose files override these for the containers, so they only affect scripts run on the host:</p>
@@ -703,7 +708,7 @@ sudo ss -tlnp | grep 11434   <span class="c"># should now read 0.0.0.0:11434, no
         <tr>
           <td class="sym"><code class="inline">pip install</code>: <code class="inline">externally-managed-environment</code></td>
           <td>Ubuntu blocks system-wide pip installs</td>
-          <td class="fix">Phase 9 — use <code class="inline">.venv-backup</code></td>
+          <td class="fix">Phase 9 — let uv build <code class="inline">.venv-backup</code></td>
         </tr>
         <tr>
           <td class="sym">Share links (and links in emails) start with <code class="inline">http://localhost:5173</code></td>

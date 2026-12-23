@@ -51,9 +51,9 @@ backup:
 
 To automatically upload backups to S3:
 
-1. Install boto3:
+1. Install the backup dependencies (includes boto3):
    ```bash
-   pip install boto3
+   uv sync --locked --group backup
    ```
 
 2. Configure AWS credentials (standard methods):

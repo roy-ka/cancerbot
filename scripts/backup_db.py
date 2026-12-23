@@ -94,7 +94,7 @@ def backup_to_s3(local_path: Path, s3_bucket: str, s3_key: str):
     try:
         import boto3
     except ImportError:
-        print("Error: boto3 not installed. Run: pip install boto3")
+        print("Error: boto3 not installed. Run: uv sync --group backup")
         sys.exit(1)
 
     s3 = boto3.client("s3")

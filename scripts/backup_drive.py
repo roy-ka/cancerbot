@@ -12,7 +12,7 @@ refreshed token persisted back to the same file so cron never needs a
 browser.
 
 The google-auth imports are deliberately inside the function, not at
-module level — see requirements-backup.txt.
+module level — see the backup group in pyproject.toml.
 """
 
 from pathlib import Path

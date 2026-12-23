@@ -1,3 +1,60 @@
+[project]
+name = "cancerbot"
+version = "0.1.0"
+requires-python = "==3.12.*"
+# spacy / scispacy / en_core_sci_sm / pyspellchecker are deliberately NOT here.
+# All NLP runs in the nlp-service container (nlp_service/pyproject.toml);
+# src/nlp/__init__.py is only an HTTP client. The backend image is built and run
+# twice (backend + worker), so the scispaCy stack would cost hundreds of MB twice.
+dependencies = [
+    "opensearch-py==3.2.0",
+    "pandas==3.0.5",
+    "requests==2.34.2",
+    "ollama==0.6.2",
+    "groq==1.7.0",
+    "google-genai==2.22.0",
+    "sendgrid==6.12.5",
+    "python-dotenv==1.2.3",
+    "fastapi[standard]==0.141.1",
+    "uvicorn==0.52.4",
+    "psycopg[binary]==3.3.5",
+    "sqlalchemy==2.0.52",
+    "alembic==1.19.2",
+    "PyJWT==2.15.1",
+    "beautifulsoup4==4.15.0",
+    "wikipedia-api==0.16.0",
+    "lxml==6.1.3",
+    "defusedxml==0.7.1",
+    "tldextract==5.3.2",
+    "axiom-py==0.12.0",
+    "arq==0.28.0",
+]
+
+[dependency-groups]
+test = [
+    "pytest>=8.3",
+    "pytest-asyncio>=0.24",
+    "pytest-cov",
+    "freezegun>=1.5",
+]
+# Host-side backup scripts (scripts/backup_*.py, scripts/daily_backup.sh). Not
+# installed into the Docker image: the app never imports them.
+backup = [
+    "python-dotenv",
+    # S3 upload (BACKUP_S3_BUCKET)
+    "boto3",
+    # Google Drive upload (GOOGLE_OAUTH_TOKEN_FILE)
+    "google-api-python-client",
+    "google-auth",
+    # Only needed by scripts/generate_google_drive_token.py, run once locally.
+    "google-auth-oauthlib",
+]
+
+[tool.uv]
+# An application, not a library: install the dependencies, not the project.
+package = false
+default-groups = ["test"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 asyncio_mode = "auto"

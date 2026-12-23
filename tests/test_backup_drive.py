@@ -5,7 +5,7 @@ import pytest
 
 class TestLoadCredentials:
     def test_returns_credentials_unrefreshed_when_not_expired(self, tmp_path):
-        pytest.importorskip("googleapiclient", reason="requirements-backup.txt not installed")
+        pytest.importorskip("googleapiclient", reason="backup dependency group not installed")
         from scripts.backup_drive import _load_credentials
 
         token_file = tmp_path / "token.json"
@@ -23,7 +23,7 @@ class TestLoadCredentials:
         mock_creds.refresh.assert_not_called()
 
     def test_refreshes_and_persists_expired_token(self, tmp_path):
-        pytest.importorskip("googleapiclient", reason="requirements-backup.txt not installed")
+        pytest.importorskip("googleapiclient", reason="backup dependency group not installed")
         from scripts.backup_drive import _load_credentials
 
         token_file = tmp_path / "token.json"
@@ -41,7 +41,7 @@ class TestLoadCredentials:
         assert token_file.read_text() == '{"refreshed": true}'
 
     def test_does_not_refresh_when_expired_but_no_refresh_token(self, tmp_path):
-        pytest.importorskip("googleapiclient", reason="requirements-backup.txt not installed")
+        pytest.importorskip("googleapiclient", reason="backup dependency group not installed")
         from scripts.backup_drive import _load_credentials
 
         token_file = tmp_path / "token.json"
@@ -59,7 +59,7 @@ class TestLoadCredentials:
 
 class TestGetOrCreateSubfolder:
     def test_returns_existing_folder_id_without_creating(self):
-        pytest.importorskip("googleapiclient", reason="requirements-backup.txt not installed")
+        pytest.importorskip("googleapiclient", reason="backup dependency group not installed")
         from scripts.backup_drive import _get_or_create_subfolder
 
         mock_service = MagicMock()
@@ -75,7 +75,7 @@ class TestGetOrCreateSubfolder:
         assert "2026-09-01" in query and "parent-id" in query
 
     def test_creates_folder_when_absent(self):
-        pytest.importorskip("googleapiclient", reason="requirements-backup.txt not installed")
+        pytest.importorskip("googleapiclient", reason="backup dependency group not installed")
         from scripts.backup_drive import _get_or_create_subfolder
 
         mock_service = MagicMock()
@@ -95,7 +95,7 @@ class TestGetOrCreateSubfolder:
 
 class TestUploadToDrive:
     def test_uploads_file_and_returns_id(self, tmp_path):
-        pytest.importorskip("googleapiclient", reason="requirements-backup.txt not installed")
+        pytest.importorskip("googleapiclient", reason="backup dependency group not installed")
         from scripts.backup_drive import upload_to_drive
 
         local_file = tmp_path / "backup.jsonl.gz"
@@ -119,7 +119,7 @@ class TestUploadToDrive:
         assert create_kwargs["body"] == {"name": "backup.jsonl.gz", "parents": ["folder-abc"]}
 
     def test_uploads_into_resolved_subfolder(self, tmp_path):
-        pytest.importorskip("googleapiclient", reason="requirements-backup.txt not installed")
+        pytest.importorskip("googleapiclient", reason="backup dependency group not installed")
         from scripts.backup_drive import upload_to_drive
 
         local_file = tmp_path / "backup.jsonl.gz"
